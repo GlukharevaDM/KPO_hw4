@@ -1,0 +1,98 @@
+services:
+  orders-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: market
+      POSTGRES_PASSWORD: market_local_password
+    volumes:
+      - orders-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U market -d orders"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  payments-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: payments
+      POSTGRES_USER: market
+      POSTGRES_PASSWORD: market_local_password
+    volumes:
+      - payments-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U market -d payments"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4.1-management
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: market
+      RABBITMQ_DEFAULT_PASS: market_local_password
+    volumes:
+      - rabbit-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  orders:
+    build:
+      context: .
+      dockerfile: Orders/Dockerfile
+    environment:
+      ConnectionStrings__Database: "Host=orders-db;Database=orders;Username=market;Password=market_local_password"
+      RabbitMq__Uri: "amqp://market:market_local_password@rabbitmq:5672/%2F"
+    depends_on:
+      orders-db:
+        condition: service_healthy
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  payments:
+    build:
+      context: .
+      dockerfile: Payments/Dockerfile
+    environment:
+      ConnectionStrings__Database: "Host=payments-db;Database=payments;Username=market;Password=market_local_password"
+      RabbitMq__Uri: "amqp://market:market_local_password@rabbitmq:5672/%2F"
+    depends_on:
+      payments-db:
+        condition: service_healthy
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Gateway/Dockerfile
+    ports:
+      - "127.0.0.1:${MARKET_PORT:-8081}:8080"
+    depends_on:
+      orders:
+        condition: service_healthy
+      payments:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  orders-data:
+  payments-data:
+  rabbit-data:
